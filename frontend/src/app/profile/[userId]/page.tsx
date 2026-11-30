@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -8,12 +8,10 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Avatar } from "@/components/ui/avatar";
-import { 
-  ArrowLeft, 
-  Camera, 
-  MapPin, 
-  Settings, 
-  Heart,
+import {
+  ArrowLeft,
+  Camera,
+  MapPin,
   Star,
   Edit3,
   Plus,
@@ -22,47 +20,52 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import apiService, { assetUrl, errorMessage, itemImage, type Item, type User } from "@/lib/api";
+import { clearSession, useRequireSession } from "@/lib/session";
+import { formatRating, joinedFromId } from "@/lib/format";
+
+type ItemStatusLabel = "Available" | "Pending" | "Swapped";
+
+interface ProfileItem {
+  id: string;
+  name: string;
+  description: string;
+  image: string;
+  category: string;
+  status: ItemStatusLabel;
+}
+
+interface ProfileForm {
+  name: string;
+  bio: string;
+  location: string;
+  avatar: string;
+}
+
+function toProfileForm(user: User): ProfileForm {
+  return {
+    name: user.username,
+    bio: user.profile?.bio || "",
+    location: user.profile?.location || "",
+    avatar: user.profile?.avatar || "",
+  };
+}
 
 export default function ProfilePage() {
   const params = useParams<{ userId: string }>();
   const userId = params?.userId ?? "";
-  const [isEditing, setIsEditing] = useState(false);
-  const [profile, setProfile] = useState({
-    name: "Alex Johnson",
-    bio: "Passionate about sustainable living and giving items a second life. Love vintage finds and eco-friendly swaps!",
-    location: "San Francisco, CA",
-    avatar: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&h=200&fit=crop&crop=face",
-    rating: 4.8,
-    swaps: 23,
-    joined: "March 2023"
-  });
+  const session = useRequireSession(userId, "profile");
 
-  const [myItems, setMyItems] = useState([
-    {
-      id: 1,
-      name: "Vintage Camera",
-      description: "35mm film camera in working condition",
-      image: "https://images.unsplash.com/photo-1606983340126-99ab4feaa64a?w=300&h=300&fit=crop",
-      category: "Electronics",
-      status: "Available"
-    },
-    {
-      id: 2,
-      name: "Designer Handbag",
-      description: "Gently used leather handbag",
-      image: "https://images.unsplash.com/photo-1553062407-98eeb64c6a62?w=300&h=300&fit=crop",
-      category: "Fashion",
-      status: "Pending"
-    },
-    {
-      id: 3,
-      name: "Coffee Maker",
-      description: "French press coffee maker",
-      image: "https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?w=300&h=300&fit=crop",
-      category: "Kitchen",
-      status: "Swapped"
-    }
-  ]);
+  const [user, setUser] = useState<User | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [isEditing, setIsEditing] = useState(false);
+  const [profile, setProfile] = useState<ProfileForm>({ name: "", bio: "", location: "", avatar: "" });
+  const [saving, setSaving] = useState(false);
+  const [profileError, setProfileError] = useState("");
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+
+  const [myItems, setMyItems] = useState<ProfileItem[]>([]);
 
   // Add Item modal state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -71,9 +74,12 @@ export default function ProfilePage() {
     description: "",
     category: "",
     condition: "Excellent",
+    location: "",
     photoFile: null as File | null,
     photoPreview: "" as string
   });
+  const [addingItem, setAddingItem] = useState(false);
+  const [addItemError, setAddItemError] = useState("");
 
   const categoryOptions = useMemo(
     () => [
@@ -91,6 +97,45 @@ export default function ProfilePage() {
 
   const conditionOptions = ["Excellent", "Good", "Fair"] as const;
 
+  const loadProfile = useCallback(async () => {
+    setLoadError("");
+    try {
+      const [userData, itemsData, exchangesData] = await Promise.all([
+        apiService.getUser(userId),
+        apiService.getUserItems(userId),
+        apiService.getUserExchanges(userId),
+      ]);
+      setUser(userData);
+      setProfile(toProfileForm(userData));
+
+      // Items in an exchange that hasn't finished yet show as "Pending"
+      const pendingItemIds = new Set(
+        exchangesData.exchanges
+          .filter((ex) => ex.status === "pending" || ex.status === "confirmed")
+          .flatMap((ex) => [ex.item1_id, ex.item2_id])
+      );
+      setMyItems(
+        itemsData.items
+          .filter((item: Item) => item.status !== "removed")
+          .map((item: Item) => ({
+            id: item._id,
+            name: item.title,
+            description: item.description,
+            image: itemImage(item.images),
+            category: item.category,
+            status:
+              item.status === "exchanged" ? "Swapped" : pendingItemIds.has(item._id) ? "Pending" : "Available",
+          }))
+      );
+    } catch (e) {
+      setLoadError(errorMessage(e, "Couldn't load your profile. Is the backend running?"));
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    if (session) loadProfile();
+  }, [session, loadProfile]);
+
   const resetNewItem = () => {
     if (newItem.photoPreview) URL.revokeObjectURL(newItem.photoPreview);
     setNewItem({
@@ -98,33 +143,117 @@ export default function ProfilePage() {
       description: "",
       category: "",
       condition: "Excellent",
+      location: profile.location,
       photoFile: null,
       photoPreview: ""
     });
+    setAddItemError("");
   };
 
-  const handleAddItemSubmit = () => {
-    if (!newItem.name.trim() || !newItem.description.trim()) return;
-    const nextId = myItems.length ? Math.max(...myItems.map(i => i.id)) + 1 : 1;
-    setMyItems([
-      ...myItems,
-      {
-        id: nextId,
-        name: newItem.name.trim(),
-        description: newItem.description.trim(),
-        image: newItem.photoPreview || "https://via.placeholder.com/300x300.png?text=Item",
-        category: newItem.category || "Other",
-        status: "Available"
-      }
-    ]);
-    setIsAddModalOpen(false);
+  const openAddModal = () => {
     resetNewItem();
+    setIsAddModalOpen(true);
   };
 
-  const handleSave = () => {
-    setIsEditing(false);
-    // Here you would typically save to backend
+  const handleAddItemSubmit = async () => {
+    if (!newItem.name.trim() || !newItem.description.trim() || !newItem.location.trim()) return;
+    setAddingItem(true);
+    setAddItemError("");
+    try {
+      const images: string[] = [];
+      if (newItem.photoFile) {
+        const upload = await apiService.uploadImage(newItem.photoFile);
+        images.push(upload.image_url);
+      }
+      await apiService.createItem({
+        title: newItem.name.trim(),
+        description: newItem.description.trim(),
+        category: newItem.category || "Other",
+        condition: newItem.condition,
+        location: newItem.location.trim(),
+        images,
+      });
+      setIsAddModalOpen(false);
+      resetNewItem();
+      await loadProfile();
+    } catch (e) {
+      setAddItemError(errorMessage(e, "Couldn't add the item. Please try again."));
+    } finally {
+      setAddingItem(false);
+    }
   };
+
+  const handleDeleteItem = async (item: ProfileItem) => {
+    if (!window.confirm(`Remove "${item.name}" from your listings?`)) return;
+    try {
+      await apiService.updateItemStatus(item.id, "removed");
+      setMyItems((items) => items.filter((i) => i.id !== item.id));
+    } catch (e) {
+      window.alert(errorMessage(e, "Couldn't remove the item."));
+    }
+  };
+
+  const handleAvatarChange = async (file: File | undefined) => {
+    if (!file) return;
+    setUploadingAvatar(true);
+    setProfileError("");
+    try {
+      const upload = await apiService.uploadImage(file);
+      setProfile((p) => ({ ...p, avatar: upload.image_url }));
+    } catch (e) {
+      setProfileError(errorMessage(e, "Couldn't upload the photo."));
+    } finally {
+      setUploadingAvatar(false);
+      if (avatarInputRef.current) avatarInputRef.current.value = "";
+    }
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    setProfileError("");
+    try {
+      await apiService.updateProfile(userId, {
+        bio: profile.bio,
+        location: profile.location,
+        avatar: profile.avatar,
+      });
+      setUser((u) => (u ? { ...u, profile: { bio: profile.bio, location: profile.location, avatar: profile.avatar } } : u));
+      setIsEditing(false);
+    } catch (e) {
+      setProfileError(errorMessage(e, "Couldn't save your profile."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCancel = () => {
+    if (user) setProfile(toProfileForm(user));
+    setProfileError("");
+    setIsEditing(false);
+  };
+
+  if (!session) return null;
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-50 to-emerald-50/30">
+        <div className="container mx-auto px-4 py-16 text-center">
+          {loadError ? (
+            <>
+              <p className="text-red-600 mb-6" role="alert">{loadError}</p>
+              <Button onClick={loadProfile}>Try Again</Button>
+            </>
+          ) : (
+            <p className="text-slate-600">Loading profile...</p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const rating = formatRating(user.stats?.rating);
+  const swaps = user.stats?.items_exchanged ?? 0;
+  const joined = joinedFromId(user.user_id);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 to-emerald-50/30">
@@ -139,7 +268,7 @@ export default function ProfilePage() {
               </Button>
             </Link>
             <h1 className="text-lg font-semibold text-slate-900">My Profile</h1>
-            <Link href="/">
+            <Link href="/" onClick={clearSession}>
                 <Button
                   size="sm"
                   variant="ghost"
@@ -157,12 +286,12 @@ export default function ProfilePage() {
           {/* Profile Header */}
           <Card className="border-0 shadow-sm">
             <CardContent className="p-8">
-              
+
             <div className="right-0 flex justify-end mb-4">
-              <Button 
-              variant="ghost" 
+              <Button
+              variant="ghost"
               size="sm"
-              onClick={() => setIsEditing(!isEditing)}
+              onClick={() => (isEditing ? handleCancel() : setIsEditing(true))}
             >
               <Edit3 className="h-4 w-4 right" />
               </Button>
@@ -170,38 +299,50 @@ export default function ProfilePage() {
 
               <div className="flex flex-col md:flex-row gap-8 items-start">
                 <div className="relative">
-                  <Avatar 
-                    src={profile.avatar} 
+                  <Avatar
+                    src={assetUrl(profile.avatar)}
                     alt={profile.name}
-                    fallback={profile.name.charAt(0)}
+                    fallback={profile.name.charAt(0).toUpperCase()}
                     className="h-24 w-24"
                   />
                   {isEditing && (
-                    <Button
-                      size="sm"
-                      className="absolute -bottom-2 -right-2 rounded-full h-8 w-8"
-                    >
-                      <Camera className="h-4 w-4" />
-                    </Button>
+                    <>
+                      <Button
+                        size="sm"
+                        className="absolute -bottom-2 -right-2 rounded-full h-8 w-8"
+                        onClick={() => avatarInputRef.current?.click()}
+                        disabled={uploadingAvatar}
+                      >
+                        <Camera className="h-4 w-4" />
+                      </Button>
+                      <input
+                        ref={avatarInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => handleAvatarChange(e.target.files?.[0])}
+                      />
+                    </>
                   )}
                 </div>
-                
+
                 <div className="flex-1 space-y-4">
                   {isEditing ? (
                     <div className="space-y-4">
                       <div>
                         <Label htmlFor="name">Name</Label>
-                        <Input 
-                          id="name" 
+                        <Input
+                          id="name"
                           value={profile.name}
-                          onChange={(e) => setProfile({...profile, name: e.target.value})}
+                          disabled
+                          title="Your username can't be changed"
                           className="mt-1"
                         />
                       </div>
                       <div>
                         <Label htmlFor="bio">Bio</Label>
-                        <Textarea 
-                          id="bio" 
+                        <Textarea
+                          id="bio"
                           value={profile.bio}
                           onChange={(e) => setProfile({...profile, bio: e.target.value})}
                           className="mt-1"
@@ -210,18 +351,21 @@ export default function ProfilePage() {
                       </div>
                       <div>
                         <Label htmlFor="location">Location</Label>
-                        <Input 
-                          id="location" 
+                        <Input
+                          id="location"
                           value={profile.location}
                           onChange={(e) => setProfile({...profile, location: e.target.value})}
                           className="mt-1"
                         />
                       </div>
+                      {profileError && (
+                        <p className="text-sm text-red-600" role="alert">{profileError}</p>
+                      )}
                       <div className="flex gap-3">
-                        <Button onClick={handleSave}>
-                          Save Changes
+                        <Button onClick={handleSave} disabled={saving || uploadingAvatar}>
+                          {saving ? "Saving..." : "Save Changes"}
                         </Button>
-                        <Button variant="outline" onClick={() => setIsEditing(false)}>
+                        <Button variant="outline" onClick={handleCancel}>
                           Cancel
                         </Button>
                       </div>
@@ -232,25 +376,29 @@ export default function ProfilePage() {
                         <h1 className="text-2xl font-bold text-slate-900">
                           {profile.name}
                         </h1>
-                        <div className="flex items-center gap-2 text-slate-600">
-                          <MapPin className="h-4 w-4" />
-                          <span>{profile.location}</span>
-                        </div>
+                        {profile.location && (
+                          <div className="flex items-center gap-2 text-slate-600">
+                            <MapPin className="h-4 w-4" />
+                            <span>{profile.location}</span>
+                          </div>
+                        )}
                       </div>
                       <p className="text-slate-600 leading-relaxed">
-                        {profile.bio}
+                        {profile.bio || "No bio yet. Click the pencil to add one."}
                       </p>
                       <div className="flex items-center gap-6">
                         <div className="flex items-center gap-2">
                           <Star className="h-4 w-4 text-yellow-500 fill-current" />
-                          <span className="text-sm font-medium">{profile.rating}</span>
+                          <span className="text-sm font-medium">{rating}</span>
                         </div>
                         <div className="text-sm text-slate-600">
-                          {profile.swaps} swaps
+                          {swaps} swaps
                         </div>
-                        <div className="text-sm text-slate-600">
-                          Joined {profile.joined}
-                        </div>
+                        {joined && (
+                          <div className="text-sm text-slate-600">
+                            Joined {joined}
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -269,13 +417,16 @@ export default function ProfilePage() {
                     Items you've listed for swapping
                   </CardDescription>
                 </div>
-                <Button size="sm" onClick={() => setIsAddModalOpen(true)}>
+                <Button size="sm" onClick={openAddModal}>
                   <Plus className="h-4 w-4 mr-2" />
                   Add Item
                 </Button>
               </div>
             </CardHeader>
             <CardContent>
+              {myItems.length === 0 && (
+                <p className="text-sm text-slate-600">You haven't listed any items yet.</p>
+              )}
               <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {myItems.map((item) => (
                   <Card key={item.id} className="overflow-hidden">
@@ -286,18 +437,25 @@ export default function ProfilePage() {
                         className="w-full h-48 object-cover"
                       />
                       <div className="absolute top-2 left-2">
-                        <Badge 
-                          variant={item.status === 'Available' ? 'default' : 
+                        <Badge
+                          variant={item.status === 'Available' ? 'default' :
                                   item.status === 'Pending' ? 'secondary' : 'outline'}
                         >
                           {item.status}
                         </Badge>
                       </div>
-                      <div className="absolute top-2 right-2">
-                        <Button size="sm" variant="ghost" className="h-8 w-8 p-0 bg-white/80 hover:bg-white">
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
+                      {item.status === 'Available' && (
+                        <div className="absolute top-2 right-2">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-8 w-8 p-0 bg-white/80 hover:bg-white"
+                            onClick={() => handleDeleteItem(item)}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      )}
                     </div>
                     <CardContent className="p-4">
                       <h3 className="font-semibold text-slate-900 mb-1">
@@ -320,19 +478,19 @@ export default function ProfilePage() {
           <div className="grid md:grid-cols-3 gap-6">
             <Card className="text-center border-0 shadow-sm">
               <CardContent className="p-6">
-                <div className="text-2xl font-bold text-emerald-600 mb-2">23</div>
+                <div className="text-2xl font-bold text-emerald-600 mb-2">{swaps}</div>
                 <div className="text-sm text-slate-600">Items Swapped</div>
               </CardContent>
             </Card>
             <Card className="text-center border-0 shadow-sm">
               <CardContent className="p-6">
-                <div className="text-2xl font-bold text-emerald-600 mb-2">4.8</div>
+                <div className="text-2xl font-bold text-emerald-600 mb-2">{rating}</div>
                 <div className="text-sm text-slate-600">Average Rating</div>
               </CardContent>
             </Card>
             <Card className="text-center border-0 shadow-sm">
               <CardContent className="p-6">
-                <div className="text-2xl font-bold text-emerald-600 mb-2">12</div>
+                <div className="text-2xl font-bold text-emerald-600 mb-2">{myItems.length}</div>
                 <div className="text-sm text-slate-600">Items Listed</div>
               </CardContent>
             </Card>
@@ -405,6 +563,16 @@ export default function ProfilePage() {
                 </div>
 
                 <div className="space-y-2">
+                  <Label htmlFor="item-location">Location</Label>
+                  <Input
+                    id="item-location"
+                    placeholder="e.g., San Francisco, CA"
+                    value={newItem.location}
+                    onChange={(e) => setNewItem({ ...newItem, location: e.target.value })}
+                  />
+                </div>
+
+                <div className="space-y-2">
                   <Label htmlFor="item-photo">Item Photo</Label>
                   <div className="flex items-center gap-4">
                     <Input
@@ -428,6 +596,10 @@ export default function ProfilePage() {
                     )}
                   </div>
                 </div>
+
+                {addItemError && (
+                  <p className="text-sm text-red-600" role="alert">{addItemError}</p>
+                )}
               </div>
               <div className="flex items-center justify-end gap-3 px-6 py-4 border-t">
                 <Button variant="outline" onClick={() => { setIsAddModalOpen(false); resetNewItem(); }}>
@@ -435,10 +607,10 @@ export default function ProfilePage() {
                 </Button>
                 <Button
                   onClick={handleAddItemSubmit}
-                  disabled={!newItem.name.trim() || !newItem.description.trim()}
+                  disabled={addingItem || !newItem.name.trim() || !newItem.description.trim() || !newItem.location.trim()}
                   className="bg-emerald-600 hover:bg-emerald-700"
                 >
-                  Add Item
+                  {addingItem ? "Adding..." : "Add Item"}
                 </Button>
               </div>
             </div>

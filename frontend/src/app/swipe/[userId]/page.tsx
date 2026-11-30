@@ -1,97 +1,105 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Avatar } from "@/components/ui/avatar";
-import { 
-  ArrowLeft, 
-  Heart, 
-  X, 
-  MapPin, 
-  Clock, 
-  User,
+import {
+  ArrowLeft,
+  Heart,
+  X,
+  MapPin,
   Star,
-  Filter,
   Search
 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import apiService, { assetUrl, errorMessage, itemImage, type Item } from "@/lib/api";
+import { clearSession, useRequireSession } from "@/lib/session";
+import { formatRating, timeAgo } from "@/lib/format";
 
-// Mock data for items
-const mockItems = [
-  {
-    id: 1,
-    name: "Vintage Denim Jacket",
-    description: "Classic blue denim jacket in excellent condition. Perfect for spring and fall weather.",
-    image: "https://images.unsplash.com/photo-1544022613-e87ca75a784a?w=400&h=600&fit=crop",
-    category: "Clothing",
-    condition: "Excellent",
-    distance: "0.5 miles",
+// Shape the card UI uses, built from a backend item
+interface SwipeItem {
+  id: string;
+  name: string;
+  description: string;
+  image: string;
+  category: string;
+  condition: string;
+  location: string;
+  user: {
+    name: string;
+    avatar: string;
+    rating: string;
+    swaps: number;
+  };
+  posted: string;
+}
+
+function toSwipeItem(item: Item): SwipeItem {
+  const ownerName = item.owner?.username || "Unknown";
+  return {
+    id: item._id,
+    name: item.title,
+    description: item.description,
+    image: itemImage(item.images),
+    category: item.category,
+    condition: item.condition,
+    location: item.location,
     user: {
-      name: "Sarah M.",
-      avatar: "https://images.unsplash.com/photo-1494790108755-2616b612b786?w=100&h=100&fit=crop&crop=face",
-      rating: 4.8,
-      swaps: 23
+      name: ownerName,
+      avatar: assetUrl(item.owner?.profile?.avatar),
+      rating: formatRating(item.owner?.stats?.rating),
+      swaps: item.owner?.stats?.items_exchanged ?? 0,
     },
-    posted: "2 hours ago"
-  },
-  {
-    id: 2,
-    name: "Coffee Table Books Collection",
-    description: "Beautiful collection of art and photography books. Perfect for coffee tables or bookshelves.",
-    image: "https://images.unsplash.com/photo-1481627834876-b7833e8f5570?w=400&h=600&fit=crop",
-    category: "Books",
-    condition: "Good",
-    distance: "1.2 miles",
-    user: {
-      name: "Alex K.",
-      avatar: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop&crop=face",
-      rating: 4.9,
-      swaps: 45
-    },
-    posted: "5 hours ago"
-  },
-  {
-    id: 3,
-    name: "Indoor Plant Collection",
-    description: "Assorted houseplants including succulents and ferns. All healthy and well-cared for.",
-    image: "https://images.unsplash.com/photo-1416879595882-3373a0480b5b?w=400&h=600&fit=crop",
-    category: "Plants",
-    condition: "Excellent",
-    distance: "0.8 miles",
-    user: {
-      name: "Emma L.",
-      avatar: "https://images.unsplash.com/photo-1438761681033-6461ffad8d80?w=100&h=100&fit=crop&crop=face",
-      rating: 4.7,
-      swaps: 18
-    },
-    posted: "1 day ago"
-  }
-];
+    posted: timeAgo(item.created_at),
+  };
+}
 
 export default function SwipePage() {
   const params = useParams<{ userId: string }>();
   const userId = params?.userId ?? "";
+  const session = useRequireSession(userId, "swipe");
+  const [items, setItems] = useState<SwipeItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [currentItemIndex, setCurrentItemIndex] = useState(0);
-  const [likedItems, setLikedItems] = useState<number[]>([]);
   const [showFilters, setShowFilters] = useState(false);
   const [isExiting, setIsExiting] = useState(false);
   const [exitDirection, setExitDirection] = useState<'left' | 'right' | null>(null);
 
-  const currentItem = mockItems[currentItemIndex];
+  const loadItems = useCallback(async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const data = await apiService.getItems();
+      // Skip items this user has already liked
+      setItems(data.items.filter((i) => !i.likes?.includes(userId)).map(toSwipeItem));
+      setCurrentItemIndex(0);
+    } catch (e) {
+      setLoadError(errorMessage(e, "Couldn't load items. Is the backend running?"));
+    } finally {
+      setLoading(false);
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    if (session) loadItems();
+  }, [session, loadItems]);
+
+  const currentItem = items[currentItemIndex];
 
   const handleLike = () => {
     if (currentItem && !isExiting) {
-      setLikedItems([...likedItems, currentItem.id]);
+      apiService.likeItem(currentItem.id).catch((e) => console.error("Like failed", e));
       setExitDirection('right');
       setIsExiting(true);
-      
+
       // Change item immediately, animation will handle the exit
       nextItem();
-      
+
       // Reset state after a short delay
       setTimeout(() => {
         setIsExiting(false);
@@ -101,13 +109,14 @@ export default function SwipePage() {
   };
 
   const handlePass = () => {
-    if (!isExiting) {
+    if (currentItem && !isExiting) {
+      apiService.passItem(currentItem.id).catch((e) => console.error("Pass failed", e));
       setExitDirection('left');
       setIsExiting(true);
-      
+
       // Change item immediately, animation will handle the exit
       nextItem();
-      
+
       // Reset state after a short delay
       setTimeout(() => {
         setIsExiting(false);
@@ -117,13 +126,30 @@ export default function SwipePage() {
   };
 
   const nextItem = () => {
-    if (currentItemIndex < mockItems.length - 1) {
-      setCurrentItemIndex(currentItemIndex + 1);
-    } else {
-      // End of items - could show a completion screen
-      setCurrentItemIndex(0);
-    }
+    // Moving past the last item shows the "All caught up" screen
+    setCurrentItemIndex((i) => i + 1);
   };
+
+  if (!session) return null;
+
+  if (loading || loadError) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-50 to-emerald-50/30">
+        <div className="container mx-auto px-4 py-16">
+          <div className="text-center max-w-md mx-auto">
+            {loading ? (
+              <p className="text-slate-600">Loading items...</p>
+            ) : (
+              <>
+                <p className="text-red-600 mb-6" role="alert">{loadError}</p>
+                <Button onClick={loadItems}>Try Again</Button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!currentItem) {
     return (
@@ -140,12 +166,14 @@ export default function SwipePage() {
               You've seen all available items. Check back later for new listings or adjust your filters.
             </p>
             <div className="flex gap-4 justify-center">
-              <Button onClick={() => setCurrentItemIndex(0)}>
+              <Button onClick={loadItems}>
                 Start Over
               </Button>
-              <Button variant="outline" onClick={() => setShowFilters(true)}>
-                Adjust Filters
-              </Button>
+              <Link href={`/matches/${userId}`}>
+                <Button variant="outline">
+                  View Matches
+                </Button>
+              </Link>
             </div>
           </div>
         </div>
@@ -166,7 +194,7 @@ export default function SwipePage() {
               </Button>
             </Link>
             <h1 className="text-lg font-semibold text-slate-900">Discover Items</h1>
-            <Link href="/">
+            <Link href="/" onClick={clearSession}>
                 <Button
                   size="sm"
                   variant="ghost"
@@ -212,17 +240,17 @@ export default function SwipePage() {
           <div className="relative h-[620px]">
             <AnimatePresence mode="wait">
               <motion.div
-                key={currentItemIndex}
+                key={currentItem.id}
                 className="absolute inset-0"
-                initial={{ 
-                  opacity: 0, 
-                  scale: 0.9, 
+                initial={{
+                  opacity: 0,
+                  scale: 0.9,
                   y: 20,
                   x: 0
                 }}
-                animate={{ 
-                  opacity: 1, 
-                  scale: 1, 
+                animate={{
+                  opacity: 1,
+                  scale: 1,
                   y: 0,
                   x: 0
                 }}
@@ -237,7 +265,7 @@ export default function SwipePage() {
                     ease: "easeInOut"
                   }
                 }}
-                transition={{ 
+                transition={{
                   duration: 0.4,
                   ease: "easeOut"
                 }}
@@ -260,7 +288,7 @@ export default function SwipePage() {
                       </Badge>
                     </div>
                   </div>
-                  
+
                   <CardContent className="p-6">
                     <div className="space-y-4">
                       <div>
@@ -274,10 +302,10 @@ export default function SwipePage() {
 
                       {/* User Info */}
                       <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-lg">
-                        <Avatar 
-                          src={currentItem.user.avatar} 
+                        <Avatar
+                          src={currentItem.user.avatar}
                           alt={currentItem.user.name}
-                          fallback={currentItem.user.name.charAt(0)}
+                          fallback={currentItem.user.name.charAt(0).toUpperCase()}
                           className="h-10 w-10"
                         />
                         <div className="flex-1">
@@ -301,7 +329,7 @@ export default function SwipePage() {
                       {/* Location */}
                       <div className="flex items-center gap-2 text-sm text-slate-600">
                         <MapPin className="h-4 w-4" />
-                        <span>{currentItem.distance} away</span>
+                        <span>{currentItem.location}</span>
                       </div>
                     </div>
                   </CardContent>
@@ -338,12 +366,12 @@ export default function SwipePage() {
           {/* Progress */}
           <div className="mt-6 text-center">
             <div className="text-sm text-slate-500">
-              {currentItemIndex + 1} of {mockItems.length}
+              {currentItemIndex + 1} of {items.length}
             </div>
             <div className="w-full bg-slate-200 rounded-full h-1 mt-2">
-              <div 
+              <div
                 className="bg-emerald-600 h-1 rounded-full transition-all duration-300"
-                style={{ width: `${((currentItemIndex + 1) / mockItems.length) * 100}%` }}
+                style={{ width: `${((currentItemIndex + 1) / items.length) * 100}%` }}
               />
             </div>
           </div>

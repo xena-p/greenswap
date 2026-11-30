@@ -8,7 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
-import apiService from "@/lib/api";
+import apiService, { errorMessage } from "@/lib/api";
+import { saveSession } from "@/lib/session";
 import { 
   Leaf, 
   Recycle, 
@@ -33,16 +34,10 @@ export default function HomePage() {
     setLoading((s) => ({ ...s, login: true }));
     try {
       const data = await apiService.login({ email: loginEmail, password: loginPassword });
-      // Optionally persist minimal user info
-      if (data?.user_id) {
-        try {
-          localStorage.setItem("gs_user", JSON.stringify(data));
-        } catch {}
-      }
+      saveSession(data);
       router.push(`/welcome/${data.user_id}`);
-    } catch (e: any) {
-      const message = e?.response?.data?.error || "Failed to sign in. Please try again.";
-      setError((s) => ({ ...s, login: message }));
+    } catch (e) {
+      setError((s) => ({ ...s, login: errorMessage(e, "Failed to sign in. Please try again.") }));
     } finally {
       setLoading((s) => ({ ...s, login: false }));
     }
@@ -53,19 +48,12 @@ export default function HomePage() {
     setLoading((s) => ({ ...s, signup: true }));
     try {
       await apiService.signup({ username: signupName, email: signupEmail, password: signupPassword });
-      // After successful signup, attempt login to streamline UX
-      try {
-        const data = await apiService.login({ email: signupEmail, password: signupPassword });
-        if (data?.user_id) {
-          try {
-            localStorage.setItem("gs_user", JSON.stringify(data));
-          } catch {}
-        }
-      } catch {}
-      router.push("/welcome");
-    } catch (e: any) {
-      const message = e?.response?.data?.error || "Failed to create account. Please try again.";
-      setError((s) => ({ ...s, signup: message }));
+      // Sign the new user straight in
+      const data = await apiService.login({ email: signupEmail, password: signupPassword });
+      saveSession(data);
+      router.push(`/welcome/${data.user_id}`);
+    } catch (e) {
+      setError((s) => ({ ...s, signup: errorMessage(e, "Failed to create account. Please try again.") }));
     } finally {
       setLoading((s) => ({ ...s, signup: false }));
     }

@@ -4,10 +4,14 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Leaf, Sparkles, ArrowRight } from "lucide-react";
+import { clearSession, useRequireSession } from "@/lib/session";
 
 export default function WelcomeUserPage() {
   const params = useParams<{ userId: string }>();
   const userId = params?.userId ?? "";
+  const session = useRequireSession(userId, "welcome");
+
+  if (!session) return null;
 
   return (
     <div className="min-h-screen">
@@ -21,7 +25,7 @@ export default function WelcomeUserPage() {
               </div>
               <h1 className="text-xl font-bold text-slate-900">GreenSwap</h1>
             </div>
-            <Link href="/">
+            <Link href="/" onClick={clearSession}>
               <Button
                 size="sm"
                 variant="ghost"
