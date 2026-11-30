@@ -1,178 +1,150 @@
-from flask import Blueprint, request, jsonify, send_from_directory
-from werkzeug.utils import secure_filename
 import os
-from db import items_col
 import uuid
+
+from flask import Blueprint, g, jsonify, request, send_from_directory
+from werkzeug.utils import secure_filename
+
+from auth import forbidden, is_current_user, login_required
+
 from .models import Item
 
-item_bp = Blueprint('item', __name__)
+item_bp = Blueprint("item", __name__)
 
-# Configure upload folder
-UPLOAD_FOLDER = 'uploads'
-ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'webp'}
+UPLOAD_FOLDER = "uploads"
+ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp"}
+
 
 def allowed_file(filename):
-    return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+    return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
 
-
-@item_bp.route("/items", methods=["POST"])
-def add_item():
-    data = request.json
-    required_fields = ["user_id", "name", "description", "category", "condition", "image", "status"]
-    
-    if not all(field in data for field in required_fields):
-        return jsonify({"error": "Missing required fields"}), 400
-
-    item = {
-        "user_id": data["user_id"],
-        "name": data["name"],
-        "description": data["description"],
-        "category": data["category"],
-        "condition": data["condition"],
-        "image": data["image"],
-        "status": data["status"],
-    }
-
-    result = items_col.insert_one(item)
-    item["_id"] = str(result.inserted_id)  # convert ObjectId to string for frontend
-    return jsonify(item), 201
 
 @item_bp.route("/items/upload-image", methods=["POST"])
+@login_required
 def upload_image():
     """Upload an image for an item"""
-    if 'image' not in request.files:
+    if "image" not in request.files:
         return jsonify({"error": "No image file provided"}), 400
-    
-    file = request.files['image']
-    if file.filename == '':
+
+    file = request.files["image"]
+    if file.filename == "":
         return jsonify({"error": "No image selected"}), 400
-    
-    if file and allowed_file(file.filename):
-        # Create uploads directory if it doesn't exist
-        if not os.path.exists(UPLOAD_FOLDER):
-            os.makedirs(UPLOAD_FOLDER)
-        
-        # Generate unique filename
-        filename = secure_filename(file.filename)
-        unique_filename = f"{uuid.uuid4()}_{filename}"
-        filepath = os.path.join(UPLOAD_FOLDER, unique_filename)
-        
-        # Save file
-        file.save(filepath)
-        
-        # Return the file URL (you might want to serve this through Flask or use a CDN)
-        image_url = f"/uploads/{unique_filename}"
-        return jsonify({"message": "Image uploaded successfully", "image_url": image_url}), 200
-    
-    return jsonify({"error": "Invalid file type"}), 400
+
+    if not allowed_file(file.filename):
+        return jsonify({"error": "Invalid file type"}), 400
+
+    os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+    unique_filename = f"{uuid.uuid4()}_{secure_filename(file.filename)}"
+    file.save(os.path.join(UPLOAD_FOLDER, unique_filename))
+
+    image_url = f"/uploads/{unique_filename}"
+    return jsonify({"message": "Image uploaded successfully", "image_url": image_url}), 200
+
 
 @item_bp.route("/uploads/<filename>")
 def uploaded_file(filename):
-    """Serve uploaded images"""
+    """Serve uploaded images (public, since <img> tags can't send auth headers)"""
     return send_from_directory(UPLOAD_FOLDER, filename)
 
+
 @item_bp.route("/items", methods=["POST"])
+@login_required
 def create_item():
-    """Create a new item"""
-    data = request.json
-    user_id = data.get("user_id")
-    
-    if not user_id:
-        return jsonify({"error": "User ID required"}), 400
-    
+    """Create a new item owned by the signed-in user"""
+    data = request.get_json(silent=True) or {}
+
     required_fields = ["title", "description", "category", "condition", "location"]
     for field in required_fields:
         if not data.get(field):
             return jsonify({"error": f"Missing required field: {field}"}), 400
-    
-    result, status_code = Item.create_item(user_id, data)
+
+    result, status_code = Item.create_item(g.user_id, data)
     return jsonify(result), status_code
 
+
 @item_bp.route("/items", methods=["GET"])
+@login_required
 def get_items():
-    """Get items for browsing"""
-    user_id = request.args.get("user_id")
-    if not user_id:
-        return jsonify({"error": "User ID required"}), 400
-    
-    items, status_code = Item.get_items_for_user(user_id)
+    """Get items for the signed-in user to browse (excludes their own)"""
+    items, status_code = Item.get_items_for_user(g.user_id)
     return jsonify({"items": items}), status_code
 
+
 @item_bp.route("/items/user/<user_id>", methods=["GET"])
+@login_required
 def get_user_items(user_id):
     """Get items posted by a specific user"""
     items, status_code = Item.get_user_items(user_id)
     return jsonify({"items": items}), status_code
 
+
 @item_bp.route("/items/<item_id>", methods=["GET"])
+@login_required
 def get_item(item_id):
     """Get a specific item by ID"""
     item, status_code = Item.get_item_by_id(item_id)
-    if item:
-        return jsonify(item), status_code
-    else:
+    if not item:
         return jsonify({"error": "Item not found"}), 404
+    return jsonify(item), status_code
+
 
 @item_bp.route("/items/<item_id>/like", methods=["POST"])
+@login_required
 def like_item(item_id):
-    """Like an item"""
-    data = request.json
-    user_id = data.get("user_id")
-    
-    if not user_id:
-        return jsonify({"error": "User ID required"}), 400
-    
-    result, status_code = Item.like_item(item_id, user_id)
+    result, status_code = Item.like_item(item_id, g.user_id)
     return jsonify(result), status_code
+
 
 @item_bp.route("/items/<item_id>/unlike", methods=["POST"])
+@login_required
 def unlike_item(item_id):
-    """Unlike an item"""
-    data = request.json
-    user_id = data.get("user_id")
-    
-    if not user_id:
-        return jsonify({"error": "User ID required"}), 400
-    
-    result, status_code = Item.unlike_item(item_id, user_id)
+    result, status_code = Item.unlike_item(item_id, g.user_id)
     return jsonify(result), status_code
+
 
 @item_bp.route("/items/<item_id>/pass", methods=["POST"])
+@login_required
 def pass_item(item_id):
-    """Pass on an item"""
-    data = request.json
-    user_id = data.get("user_id")
-    
-    if not user_id:
-        return jsonify({"error": "User ID required"}), 400
-    
-    result, status_code = Item.pass_item(item_id, user_id)
+    result, status_code = Item.pass_item(item_id, g.user_id)
     return jsonify(result), status_code
 
+
 @item_bp.route("/items/liked/<user_id>", methods=["GET"])
+@login_required
 def get_liked_items(user_id):
-    """Get items liked by a user"""
+    """Get items liked by the signed-in user"""
+    if not is_current_user(user_id):
+        return forbidden()
     items, status_code = Item.get_liked_items(user_id)
     return jsonify({"items": items}), status_code
 
+
 @item_bp.route("/items/matches/<user_id>", methods=["GET"])
+@login_required
 def get_mutual_matches(user_id):
-    """Get mutual matches for a user"""
+    """Get mutual matches for the signed-in user"""
+    if not is_current_user(user_id):
+        return forbidden()
     matches, status_code = Item.get_mutual_likes(user_id)
     return jsonify({"matches": matches}), status_code
 
+
 @item_bp.route("/items/<item_id>/status", methods=["PUT"])
+@login_required
 def update_item_status(item_id):
-    """Update item status"""
-    data = request.json
+    """Update the status of an item the signed-in user owns"""
+    data = request.get_json(silent=True) or {}
     status = data.get("status")
-    
+
     if not status:
         return jsonify({"error": "Status required"}), 400
-    
-    valid_statuses = ["available", "exchanged", "removed"]
-    if status not in valid_statuses:
+    if status not in ("available", "exchanged", "removed"):
         return jsonify({"error": "Invalid status"}), 400
-    
+
+    owner_id = Item.get_owner_id(item_id)
+    if owner_id is None:
+        return jsonify({"error": "Item not found"}), 404
+    if not is_current_user(owner_id):
+        return forbidden()
+
     result, status_code = Item.update_item_status(item_id, status)
     return jsonify(result), status_code

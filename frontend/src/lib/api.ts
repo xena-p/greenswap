@@ -10,6 +10,17 @@ const api = axios.create({
   },
 });
 
+// Attach the login token (saved as part of "gs_user" in localStorage) to every request.
+api.interceptors.request.use((config) => {
+  if (typeof window !== 'undefined') {
+    try {
+      const token = JSON.parse(localStorage.getItem('gs_user') || 'null')?.token;
+      if (token) config.headers.Authorization = `Bearer ${token}`;
+    } catch {}
+  }
+  return config;
+});
+
 // API utility functions
 export const apiService = {
   // User endpoints

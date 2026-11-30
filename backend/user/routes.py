@@ -1,70 +1,52 @@
-from flask import Blueprint, request, jsonify
-# from .models import google_signup
-# from google.oauth2 import id_token
-# from google.auth.transport import requests as grequests
-# import os
-# from dotenv import load_dotenv
-from db import users_col, exchanges_col
+from flask import Blueprint, jsonify, request
+
+from auth import forbidden, is_current_user, login_required
 from user.models import User
-#from . import user_bp
-#from user.models import User
 
-# load_dotenv()
-# GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
-
-user_bp = Blueprint('user', __name__)
-
-
-#placeholder below
-
+user_bp = Blueprint("user", __name__)
 
 
 @user_bp.route("/signup", methods=["POST"])
 def signup():
-    data = request.json
+    data = request.get_json(silent=True) or {}
     username = data.get("username")
     email = data.get("email")
     password = data.get("password")
-    
+
     if not username or not email or not password:
         return jsonify({"error": "Missing username, email, or password"}), 400
-    
+
     result, status_code = User.signup(username, email, password)
     return jsonify(result), status_code
 
-@user_bp.route("/login", methods=["POST"])
+
 @user_bp.route("/login", methods=["POST"])
 def login():
-    data = request.get_json()  # safer than request.json
-    result, status = User.login(data)  # use your User class login method
+    data = request.get_json(silent=True) or {}
+    result, status = User.login(data)
     return jsonify(result), status
 
 
 @user_bp.route("/user/<user_id>", methods=["GET"])
+@login_required
 def get_user(user_id):
     user = User.get_user_by_id(user_id)
-    if user:
-        return jsonify(user), 200
-    else:
+    if not user:
         return jsonify({"error": "User not found"}), 404
+    if not is_current_user(user_id):
+        user.pop("email", None)  # don't expose other people's email addresses
+    return jsonify(user), 200
+
 
 @user_bp.route("/user/<user_id>/profile", methods=["PUT"])
+@login_required
 def update_user_profile(user_id):
-    data = request.get_json()
+    if not is_current_user(user_id):
+        return forbidden()
+
+    data = request.get_json(silent=True)
     if not data:
         return jsonify({"error": "Invalid or missing JSON"}), 400
-    
-    success = User.update_profile(user_id, data)
-    if success:
-        return jsonify({"message": "Profile updated successfully"}), 200
-    else:
-        return jsonify({"error": "Failed to update profile"}), 400
 
-@user_bp.route("/user/<user_id>/exchanges", methods=["GET"])
-def get_user_exchanges(user_id):
-    exchanges = list(exchanges_col.find({
-        "$or": [{"user1_id": user_id}, {"user2_id": user_id}]
-    }))
-    for ex in exchanges:
-        ex["_id"] = str(ex["_id"])
-    return jsonify(exchanges)
+    result, status_code = User.update_profile(user_id, data)
+    return jsonify(result), status_code
