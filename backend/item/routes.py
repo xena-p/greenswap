@@ -10,7 +10,8 @@ from .models import Item
 
 item_bp = Blueprint("item", __name__)
 
-UPLOAD_FOLDER = "uploads"
+# Absolute path (backend/uploads) so saving and serving agree no matter where the server is started from
+UPLOAD_FOLDER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "uploads")
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp"}
 
 

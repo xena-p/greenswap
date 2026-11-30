@@ -186,6 +186,8 @@ class Item:
                             "id": liked_item_id,
                             "title": liked_item["title"],
                             "description": liked_item["description"],
+                            "category": liked_item.get("category"),
+                            "location": liked_item.get("location"),
                             "images": liked_item.get("images", []),
                             "owner": owners[liked_item_owner],
                         },
@@ -193,6 +195,8 @@ class Item:
                             "id": user_item_id,
                             "title": user_item["title"],
                             "description": user_item["description"],
+                            "category": user_item.get("category"),
+                            "location": user_item.get("location"),
                             "images": user_item.get("images", []),
                         },
                         "status": "new",  # new, chatting, completed

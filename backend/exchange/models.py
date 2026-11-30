@@ -73,6 +73,8 @@ class Exchange:
                         exchange[f"item{n}_details"] = {
                             "title": item["title"],
                             "description": item["description"],
+                            "category": item.get("category"),
+                            "location": item.get("location"),
                             "images": item.get("images", []),
                         }
                     user = users_col.find_one({"_id": exchange[f"user{n}_id"]})
@@ -80,6 +82,7 @@ class Exchange:
                         exchange[f"user{n}_details"] = {
                             "username": user["username"],
                             "profile": user.get("profile", {}),
+                            "stats": user.get("stats", {}),
                         }
                 _stringify_ids(exchange)
 
