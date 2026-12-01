@@ -1,0 +1,19 @@
+# Render Blueprint for the Flask API. On render.com: New -> Blueprint -> pick this repo.
+# Values marked `sync: false` are asked for in the Render dashboard (never commit them).
+services:
+  - type: web
+    name: greenswap-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --workers 2 --bind 0.0.0.0:$PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: MONGO_URI
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false

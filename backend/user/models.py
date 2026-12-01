@@ -94,6 +94,14 @@ class User:
         }
 
     @staticmethod
+    def is_demo(user_id):
+        """True for the shared public demo account (see seed_demo.py)."""
+        try:
+            return users_col.count_documents({"_id": ObjectId(user_id), "is_demo": True}, limit=1) > 0
+        except Exception:
+            return False
+
+    @staticmethod
     def update_profile(user_id, profile_data):
         """Update only the allowed profile fields, leaving the rest untouched."""
         updates = {

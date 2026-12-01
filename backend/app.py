@@ -16,6 +16,9 @@ app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY")
 if not app.config["SECRET_KEY"]:
     raise ValueError("SECRET_KEY is not set in backend/.env (see .env.example).")
 
+# Reject request bodies (image uploads) over 5 MB so the free database tier doesn't fill up.
+app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
+
 # Only the listed frontend origins may call the API from a browser.
 cors_origins = [
     o.strip()

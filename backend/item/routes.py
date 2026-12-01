@@ -1,22 +1,34 @@
 import os
 import uuid
 
-from flask import Blueprint, g, jsonify, request, send_from_directory
+from flask import Blueprint, Response, abort, g, jsonify, request, send_from_directory
 from werkzeug.utils import secure_filename
 
 from auth import forbidden, is_current_user, login_required
+from db import images_fs
 
 from .models import Item
 
 item_bp = Blueprint("item", __name__)
 
-# Absolute path (backend/uploads) so saving and serving agree no matter where the server is started from
+# Old local-disk uploads (backend/uploads). Only used as a fallback when serving, so images
+# uploaded before the move to GridFS still show up locally. See migrate_uploads.py.
 UPLOAD_FOLDER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "uploads")
-ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp"}
+CONTENT_TYPES = {
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "gif": "image/gif",
+    "webp": "image/webp",
+}
+
+
+def _extension(filename):
+    return filename.rsplit(".", 1)[1].lower() if "." in filename else ""
 
 
 def allowed_file(filename):
-    return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
+    return _extension(filename) in CONTENT_TYPES
 
 
 @item_bp.route("/items/upload-image", methods=["POST"])
@@ -33,9 +45,13 @@ def upload_image():
     if not allowed_file(file.filename):
         return jsonify({"error": "Invalid file type"}), 400
 
-    os.makedirs(UPLOAD_FOLDER, exist_ok=True)
     unique_filename = f"{uuid.uuid4()}_{secure_filename(file.filename)}"
-    file.save(os.path.join(UPLOAD_FOLDER, unique_filename))
+    images_fs.put(
+        file.stream,
+        filename=unique_filename,
+        content_type=CONTENT_TYPES[_extension(file.filename)],
+        uploaded_by=g.user_id,
+    )
 
     image_url = f"/uploads/{unique_filename}"
     return jsonify({"message": "Image uploaded successfully", "image_url": image_url}), 200
@@ -44,7 +60,15 @@ def upload_image():
 @item_bp.route("/uploads/<filename>")
 def uploaded_file(filename):
     """Serve uploaded images (public, since <img> tags can't send auth headers)"""
-    return send_from_directory(UPLOAD_FOLDER, filename)
+    stored = images_fs.find_one({"filename": filename})
+    if stored is not None:
+        response = Response(stored.read(), mimetype=stored.content_type or "application/octet-stream")
+        # Filenames are unique and never change, so browsers can cache them for good.
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+    if os.path.isfile(os.path.join(UPLOAD_FOLDER, secure_filename(filename))):
+        return send_from_directory(UPLOAD_FOLDER, filename)
+    abort(404)
 
 
 @item_bp.route("/items", methods=["POST"])

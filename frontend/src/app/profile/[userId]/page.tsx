@@ -414,7 +414,7 @@ export default function ProfilePage() {
                 <div>
                   <CardTitle>My Items</CardTitle>
                   <CardDescription>
-                    Items you've listed for swapping
+                    Items you&apos;ve listed for swapping
                   </CardDescription>
                 </div>
                 <Button size="sm" onClick={openAddModal}>
@@ -425,7 +425,7 @@ export default function ProfilePage() {
             </CardHeader>
             <CardContent>
               {myItems.length === 0 && (
-                <p className="text-sm text-slate-600">You haven't listed any items yet.</p>
+                <p className="text-sm text-slate-600">You haven&apos;t listed any items yet.</p>
               )}
               <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {myItems.map((item) => (

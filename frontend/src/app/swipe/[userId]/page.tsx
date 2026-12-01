@@ -163,7 +163,7 @@ export default function SwipePage() {
               All caught up!
             </h1>
             <p className="text-slate-600 mb-8">
-              You've seen all available items. Check back later for new listings or adjust your filters.
+              You&apos;ve seen all available items. Check back later for new listings or adjust your filters.
             </p>
             <div className="flex gap-4 justify-center">
               <Button onClick={loadItems}>

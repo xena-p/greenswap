@@ -1,23 +1,26 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Badge } from "@/components/ui/badge";
 import apiService, { errorMessage } from "@/lib/api";
 import { saveSession } from "@/lib/session";
 import { 
   Leaf, 
   Recycle, 
   Heart, 
-  Users, 
-  Globe,
-  Shield
+  Users,
+  Shield,
+  Sparkles
 } from "lucide-react";
+
+// Public demo account, created by backend/seed_demo.py (keep the two in sync).
+const DEMO_EMAIL = process.env.NEXT_PUBLIC_DEMO_EMAIL || "demo@greenswap.example";
+const DEMO_PASSWORD = process.env.NEXT_PUBLIC_DEMO_PASSWORD || "trygreenswap";
 
 export default function HomePage() {
   const router = useRouter();
@@ -28,12 +31,24 @@ export default function HomePage() {
   const [signupPassword, setSignupPassword] = useState("");
   const [loading, setLoading] = useState<{ login: boolean; signup: boolean }>({ login: false, signup: false });
   const [error, setError] = useState<{ login?: string; signup?: string }>({});
+  const [slowServer, setSlowServer] = useState(false);
 
-  const handleLogin = async () => {
+  // The free backend host sleeps when idle; if a request is slow, say why instead of looking stuck.
+  const busy = loading.login || loading.signup;
+  useEffect(() => {
+    if (!busy) {
+      setSlowServer(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlowServer(true), 4000);
+    return () => clearTimeout(timer);
+  }, [busy]);
+
+  const handleLogin = async (credentials?: { email: string; password: string }) => {
     setError({});
     setLoading((s) => ({ ...s, login: true }));
     try {
-      const data = await apiService.login({ email: loginEmail, password: loginPassword });
+      const data = await apiService.login(credentials ?? { email: loginEmail, password: loginPassword });
       saveSession(data);
       router.push(`/welcome/${data.user_id}`);
     } catch (e) {
@@ -90,7 +105,7 @@ export default function HomePage() {
             <div className="space-y-8">
               <div className="space-y-4">
                 <h1 className="text-5xl font-bold text-slate-900 leading-tight">
-                  One's Trash Can Be Another's{" "}
+                  One&apos;s Trash Can Be Another&apos;s{" "}
                   <span className="text-emerald-600">Treasure</span>
                 </h1>
                 <p className="text-xl text-slate-600 leading-relaxed">
@@ -170,13 +185,35 @@ export default function HomePage() {
                       {error.login && (
                         <p className="text-sm text-red-600" role="alert">{error.login}</p>
                       )}
-                      <Button 
-                        className="w-full h-11 bg-emerald-600 hover:bg-emerald-700" 
-                        onClick={handleLogin}
+                      <Button
+                        className="w-full h-11 bg-emerald-600 hover:bg-emerald-700"
+                        onClick={() => handleLogin()}
                         disabled={loading.login}
                       >
                         {loading.login ? "Signing In..." : "Sign In"}
                       </Button>
+                      <Button
+                        variant="outline"
+                        className="w-full h-11 border-emerald-600 text-emerald-700 hover:bg-emerald-50"
+                        onClick={() => {
+                          setLoginEmail(DEMO_EMAIL);
+                          setLoginPassword(DEMO_PASSWORD);
+                          handleLogin({ email: DEMO_EMAIL, password: DEMO_PASSWORD });
+                        }}
+                        disabled={loading.login}
+                      >
+                        <Sparkles className="h-4 w-4 mr-2" />
+                        Try the demo
+                      </Button>
+                      <p className="text-xs text-center text-slate-500">
+                        Demo login: <span className="font-mono">{DEMO_EMAIL}</span> /{" "}
+                        <span className="font-mono">{DEMO_PASSWORD}</span>
+                      </p>
+                      {slowServer && loading.login && (
+                        <p className="text-xs text-center text-amber-600">
+                          Waking up the server. The free host sleeps when idle, so the first sign-in can take up to a minute.
+                        </p>
+                      )}
                       <div className="text-center">
                         <Button variant="link" className="text-slate-600 hover:text-slate-900">
                           Forgot password?
@@ -227,6 +264,11 @@ export default function HomePage() {
                       >
                         {loading.signup ? "Creating Account..." : "Create Account"}
                       </Button>
+                      {slowServer && loading.signup && (
+                        <p className="text-xs text-center text-amber-600">
+                          Waking up the server. The free host sleeps when idle, so this can take up to a minute.
+                        </p>
+                      )}
                       <p className="text-xs text-center text-slate-500">
                         By signing up, you agree to our Terms and Privacy Policy
                       </p>
@@ -247,7 +289,7 @@ export default function HomePage() {
               Why choose GreenSwap?
             </h2>
             <p className="text-xl text-slate-600 max-w-2xl mx-auto">
-              We're building a community that values sustainability, connection, and giving items a second life.
+              We&apos;re building a community that values sustainability, connection, and giving items a second life.
             </p>
           </div>
           

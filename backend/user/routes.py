@@ -43,6 +43,8 @@ def get_user(user_id):
 def update_user_profile(user_id):
     if not is_current_user(user_id):
         return forbidden()
+    if User.is_demo(user_id):
+        return jsonify({"error": "The demo account's profile can't be edited. Sign up to get your own!"}), 403
 
     data = request.get_json(silent=True)
     if not data:
